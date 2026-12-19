@@ -349,15 +349,10 @@ drawParticles();
    AUDIO
 ========================== */
 function initAudio() {
-    if (audioCtx) return;
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    analyser = audioCtx.createAnalyser();
-    source = audioCtx.createMediaElementSource(audio);
-    source.connect(analyser);
-    analyser.connect(audioCtx.destination);
-    analyser.fftSize = 64;
-    // Nota: visualizer desactivado en el nuevo diseño de tocadiscos
-    // drawVisual();
+    // Reproducción nativa directa del elemento <audio>.
+    // No se conecta createMediaElementSource mientras el visualizador esté desactivado,
+    // para evitar silenciados o bloqueos CORS con streams Icecast/AzuraCast externos.
+    return;
 }
 
 /* Función drawVisual desactivada - ya no se usa en el nuevo diseño
@@ -427,24 +422,14 @@ window._togglePlay = async function () {
         titleEl.innerText = fraseAzar;
         artistEl.innerText = "Conectando al Llano...";
 
+        audio.removeAttribute('crossorigin');
         audio.src = streamUrl + "?t=" + Date.now();
-        audio.volume = 0;
+        audio.load();
+        audio.volume = document.getElementById('volume-slider') ? parseFloat(document.getElementById('volume-slider').value) : 0.9;
 
         try {
             if (typeof actualizarEstadoSignal === "function") actualizarEstadoSignal(true);
             await audio.play();
-
-            let vol = 0;
-            const targetVol = document.getElementById('volume-slider') ? parseFloat(document.getElementById('volume-slider').value) : 0.9;
-
-            const fadeInInterval = setInterval(() => {
-                if (vol < targetVol) {
-                    vol += 0.05;
-                    audio.volume = Math.min(vol, targetVol);
-                } else {
-                    clearInterval(fadeInInterval);
-                }
-            }, 100);
 
             playIcon.className = 'fa fa-pause';
             playIcon.style.marginLeft = '3px';

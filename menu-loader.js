@@ -63,14 +63,14 @@
         </div>
 
         <!-- ── WIDGET: Oyentes Conectados ── -->
-        <div class="widget-oyentes-container" style="background:#ffffff;color:#111827;border-radius:12px;padding:16px;width:280px;margin:0 auto;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.15);border-top:4px solid #fed202;">
-            <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#6b7280;margin-bottom:6px;">
+        <div class="widget-oyentes-container" style="display:flex;flex-direction:column;justify-content:center;align-items:center;background:#ffffff;color:#111827;border-radius:12px;padding:18px 16px;width:280px;max-width:calc(100% - 24px);min-height:147px;margin:12px auto 4px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.2);border-top:4px solid #fed202;box-sizing:border-box;">
+            <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#6b7280;margin-bottom:8px;width:100%;">
                 Oyentes conectados
             </div>
-            <div id="sidebarListenerCount" style="font-size:44px;font-weight:800;line-height:1.1;color:#111827;">
+            <div id="sidebarListenerCount" style="font-size:52px;font-weight:800;line-height:1;color:#111827;width:100%;">
                 --
             </div>
-            <div style="font-size:11px;color:#10b981;font-weight:600;margin-top:6px;">
+            <div style="font-size:12px;color:#10b981;font-weight:600;margin-top:10px;width:100%;">
                 ● En vivo 24/7
             </div>
         </div>

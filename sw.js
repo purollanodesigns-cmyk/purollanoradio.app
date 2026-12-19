@@ -3,11 +3,13 @@
    Funcionalidad offline y caché
    ========================================================================== */
 
-const CACHE_NAME = 'puro-llano-radio-v2';
+const CACHE_NAME = 'puro-llano-radio-v3';
 const STATIC_ASSETS = [
     '/',
     '/index.html',
     '/styles.css',
+    '/metadata-engine.js',
+    '/menu-loader.js',
     '/script-main.js',
     '/script-history.js',
     '/script-listeners.js',
