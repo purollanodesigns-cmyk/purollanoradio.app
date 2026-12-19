@@ -396,58 +396,118 @@ async function handleSyncHistory(request, env) {
 const STREAM_MP3_URL = 'https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3';
 const AZURACAST_NOWPLAYING_URL = 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260';
 
+function normalizeMatchText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreWorkerCandidate(targetTitle, targetArtist, candTitle, candArtist) {
+  const tTitle = normalizeMatchText(targetTitle);
+  const tArtist = normalizeMatchText(targetArtist);
+  const cTitle = normalizeMatchText(candTitle);
+  const cArtist = normalizeMatchText(candArtist);
+  if (!tTitle || !cTitle) return 0;
+
+  let titleScore = 0;
+  if (tTitle === cTitle) titleScore = 1;
+  else if (cTitle.includes(tTitle) || tTitle.includes(cTitle)) titleScore = 0.85;
+  else {
+    const tWords = tTitle.split(' ').filter(w => w.length > 1);
+    const cWords = new Set(cTitle.split(' ').filter(w => w.length > 1));
+    titleScore = tWords.length ? tWords.filter(w => cWords.has(w)).length / tWords.length : 0;
+  }
+
+  let artistScore = 0.5;
+  if (tArtist && tArtist !== 'artista desconocido') {
+    if (!cArtist) artistScore = 0;
+    else if (cArtist.includes(tArtist) || tArtist.includes(cArtist)) artistScore = 1;
+    else {
+      const aWords = tArtist.split(' ').filter(w => w.length > 1);
+      const caWords = new Set(cArtist.split(' ').filter(w => w.length > 1));
+      artistScore = aWords.length ? aWords.filter(w => caWords.has(w)).length / aWords.length : 0;
+    }
+  }
+
+  if (titleScore < 0.45) return 0;
+  if (tArtist && tArtist !== 'artista desconocido' && artistScore < 0.4) return 0;
+  return titleScore * 0.6 + artistScore * 0.4;
+}
+
 async function lookupArtworkMultiSource(title, artist) {
-  const query = artist && artist !== 'Artista desconocido' ? `${artist} ${title}` : title;
+  const cleanArtist = (artist || '').split(/\s+(?:feat\.?|ft\.?|con|x)\s+|[,/&]/i)[0].trim();
+  const query = cleanArtist && cleanArtist !== 'Artista desconocido' ? `${cleanArtist} ${title}` : title;
   const encodedQuery = encodeURIComponent(query);
 
   const [deezerRes, itunesRes, mbRes, audioDbRes] = await Promise.allSettled([
-    fetch(`https://api.deezer.com/search?q=${encodedQuery}&limit=3`, {
+    fetch(`https://api.deezer.com/search?q=${encodedQuery}&limit=6`, {
       signal: AbortSignal.timeout(4500)
     }).then(r => r.ok ? r.json() : null),
-    fetch(`https://itunes.apple.com/search?term=${encodedQuery}&media=music&limit=3`, {
+    fetch(`https://itunes.apple.com/search?term=${encodedQuery}&media=music&limit=6`, {
       signal: AbortSignal.timeout(4500)
     }).then(r => r.ok ? r.json() : null),
-    fetch(`https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(`recording:"${title}"${artist && artist !== 'Artista desconocido' ? ` AND artist:"${artist}"` : ''}`)}&fmt=json&limit=3`, {
+    fetch(`https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(`recording:"${title}"${cleanArtist && cleanArtist !== 'Artista desconocido' ? ` AND artist:"${cleanArtist}"` : ''}`)}&fmt=json&limit=3`, {
       headers: { 'User-Agent': 'PuroLlanoRadio/2.0 (https://purollanoradio.com)' },
       signal: AbortSignal.timeout(4500)
     }).then(r => r.ok ? r.json() : null),
-    artist && artist !== 'Artista desconocido'
-      ? fetch(`https://www.theaudiodb.com/api/v1/json/2/searchtrack.php?s=${encodeURIComponent(artist)}&t=${encodeURIComponent(title)}`, {
+    cleanArtist && cleanArtist !== 'Artista desconocido'
+      ? fetch(`https://www.theaudiodb.com/api/v1/json/2/searchtrack.php?s=${encodeURIComponent(cleanArtist)}&t=${encodeURIComponent(title)}`, {
           signal: AbortSignal.timeout(4500)
         }).then(r => r.ok ? r.json() : null)
       : Promise.resolve(null)
   ]);
 
-  // 1. Deezer (carátula hasta 1000x1000)
+  // 1. Deezer (carátula hasta 1000x1000 con validación de coincidencia)
   if (deezerRes.status === 'fulfilled' && deezerRes.value?.data?.length) {
-    const track = deezerRes.value.data[0];
-    const art = track.album?.cover_xl || track.album?.cover_big || track.album?.cover_medium;
-    if (art) {
+    let best = null;
+    let bestScore = 0;
+    for (const track of deezerRes.value.data) {
+      const art = track.album?.cover_xl || track.album?.cover_big || track.album?.cover_medium;
+      if (!art) continue;
+      const score = scoreWorkerCandidate(title, cleanArtist, track.title || '', track.artist?.name || '');
+      if (score > bestScore) {
+        bestScore = score;
+        best = { track, art };
+      }
+    }
+    if (best && bestScore >= 0.5) {
       return {
         ok: true,
         source: 'deezer',
-        title: track.title || title,
-        artist: track.artist?.name || artist,
-        album: track.album?.title || '',
-        artwork: art,
-        externalUrl: track.link || null
+        title: best.track.title || title,
+        artist: best.track.artist?.name || artist,
+        album: best.track.album?.title || '',
+        artwork: best.art,
+        externalUrl: best.track.link || null
       };
     }
   }
 
-  // 2. iTunes / Apple Music (carátula 600x600)
+  // 2. iTunes / Apple Music (carátula 600x600 con validación de coincidencia)
   if (itunesRes.status === 'fulfilled' && itunesRes.value?.results?.length) {
-    const track = itunesRes.value.results[0];
-    const art = track.artworkUrl100 ? track.artworkUrl100.replace('100x100bb', '600x600bb') : null;
-    if (art) {
+    let best = null;
+    let bestScore = 0;
+    for (const track of itunesRes.value.results) {
+      if (!track.artworkUrl100) continue;
+      const score = scoreWorkerCandidate(title, cleanArtist, track.trackName || '', track.artistName || '');
+      if (score > bestScore) {
+        bestScore = score;
+        best = track;
+      }
+    }
+    if (best && bestScore >= 0.5) {
       return {
         ok: true,
         source: 'itunes',
-        title: track.trackName || title,
-        artist: track.artistName || artist,
-        album: track.collectionName || '',
-        artwork: art,
-        externalUrl: track.trackViewUrl || null
+        title: best.trackName || title,
+        artist: best.artistName || artist,
+        album: best.collectionName || '',
+        artwork: best.artworkUrl100.replace('100x100bb', '600x600bb'),
+        externalUrl: best.trackViewUrl || null
       };
     }
   }
