@@ -3,26 +3,10 @@
    Funcionalidad offline y caché
    ========================================================================== */
 
-const CACHE_NAME = 'puro-llano-radio-v3';
+const CACHE_NAME = 'puro-llano-radio-v4';
 const STATIC_ASSETS = [
-    '/',
-    '/index.html',
-    '/styles.css',
-    '/metadata-engine.js',
-    '/menu-loader.js',
-    '/script-main.js',
-    '/script-history.js',
-    '/script-listeners.js',
-    '/script-visits.js',
-    '/script-greetings.js',
-    '/notifications.js',
-    '/chat-script.js',
-    '/firebase.js',
+    '/PUROLLANORADIO-COM-ICONO.png',
     '/manifest.json',
-    '/top5.html',
-    '/programacion.html',
-    '/chat.html',
-    'https://purollanoradio.com/PUROLLANORADIO-COM-ICONO.png',
     'https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800&family=Orbitron:wght@600&display=swap',
     'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css'
 ];
@@ -68,17 +52,40 @@ self.addEventListener('activate', (event) => {
     );
 });
 
-// Interceptar peticiones
+// Interceptar peticiones (Network-First para HTML/JS/CSS para evitar servir versiones viejas)
 self.addEventListener('fetch', (event) => {
-    // Ignorar peticiones que no sean GET
     if (event.request.method !== 'GET') return;
 
-    // Ignorar dominios externos (excepto CDN)
     const url = new URL(event.request.url);
-    if (url.hostname !== self.location.hostname && 
+    if (url.hostname !== self.location.hostname &&
         !url.hostname.includes('googleapis.com') &&
         !url.hostname.includes('cloudflare.com') &&
         !url.hostname.includes('purollanoradio.com')) {
+        return;
+    }
+
+    const isDynamicCode = event.request.mode === 'navigate' ||
+        url.pathname.endsWith('.html') ||
+        url.pathname.endsWith('.js') ||
+        url.pathname.endsWith('.css') ||
+        url.pathname === '/';
+
+    if (isDynamicCode) {
+        event.respondWith(
+            fetch(event.request)
+                .then((networkResponse) => {
+                    if (networkResponse && networkResponse.ok) {
+                        const copy = networkResponse.clone();
+                        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+                    }
+                    return networkResponse;
+                })
+                .catch(() => caches.match(event.request).then((cached) => {
+                    if (cached) return cached;
+                    if (event.request.mode === 'navigate') return caches.match('/index.html');
+                    return new Response('Offline', { status: 503 });
+                }))
+        );
         return;
     }
 
@@ -86,24 +93,12 @@ self.addEventListener('fetch', (event) => {
         caches.match(event.request)
             .then((cachedResponse) => {
                 if (cachedResponse) {
-                    // Devolver desde caché y actualizar en segundo plano
                     event.waitUntil(updateCache(event.request));
                     return cachedResponse;
                 }
-
-                // Si no está en caché, intentar red
                 return fetchAndCache(event.request);
             })
-            .catch((error) => {
-                console.error('❌ Error en fetch:', error);
-                
-                // Si es navegación y falla, devolver offline page
-                if (event.request.mode === 'navigate') {
-                    return caches.match('/index.html');
-                }
-                
-                return new Response('Offline', { status: 503 });
-            })
+            .catch(() => new Response('Offline', { status: 503 }))
     );
 });
 

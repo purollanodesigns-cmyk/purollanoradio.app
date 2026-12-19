@@ -305,6 +305,7 @@ async function fetchRadioStats() {
 }
 
 setInterval(fetchRadioStats, 15000);
+document.addEventListener('DOMContentLoaded', fetchRadioStats);
 fetchRadioStats();
 
 /* ==========================
@@ -424,7 +425,6 @@ window._togglePlay = async function () {
 
         audio.removeAttribute('crossorigin');
         audio.src = streamUrl + "?t=" + Date.now();
-        audio.load();
         audio.volume = document.getElementById('volume-slider') ? parseFloat(document.getElementById('volume-slider').value) : 0.9;
 
         try {

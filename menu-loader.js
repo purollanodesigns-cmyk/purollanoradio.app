@@ -438,7 +438,7 @@
             }
         }
 
-        setTimeout(updateSidebarListeners, 1000);
+        setTimeout(updateSidebarListeners, 300);
         setInterval(updateSidebarListeners, 20000);
     }
 
