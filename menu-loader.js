@@ -63,11 +63,16 @@
         </div>
 
         <!-- ── WIDGET: Oyentes Conectados ── -->
-        <div class="widget-oyentes-container">
-            <iframe
-                src="https://mipanel.stream/widget-oyentes-count.php?porta=6816&token=&code=NjgxNisx&style=classic&bg=%23ffffff&fg=%23111827&accent=%23fed202&style=classic&fs=52&title=Oyentes%20conectados&ts=14"
-                frameborder="0" style="width:280px;height:147px;border:0;" loading="lazy"
-                title="Oyentes Conectados"></iframe>
+        <div class="widget-oyentes-container" style="background:#ffffff;color:#111827;border-radius:12px;padding:16px;width:280px;margin:0 auto;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.15);border-top:4px solid #fed202;">
+            <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:#6b7280;margin-bottom:6px;">
+                Oyentes conectados
+            </div>
+            <div id="sidebarListenerCount" style="font-size:44px;font-weight:800;line-height:1.1;color:#111827;">
+                --
+            </div>
+            <div style="font-size:11px;color:#10b981;font-weight:600;margin-top:6px;">
+                ● En vivo 24/7
+            </div>
         </div>
 
         <!-- ── NAVEGACIÓN PRINCIPAL ── -->
@@ -349,6 +354,92 @@
             const homeLink = document.getElementById('menu-home');
             if (homeLink) homeLink.classList.add('active');
         }
+
+        initSidebarListenersSync();
+    }
+
+    /**
+     * Mantiene actualizado el contador de oyentes del sidebar en cualquier página,
+     * incluso si no carga script-listeners.js o script-main.js.
+     */
+    function initSidebarListenersSync() {
+        const NOWPLAYING_URL = 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260';
+
+        async function updateSidebarListeners() {
+            // Si script-listeners.js está activo, él se encarga de todo el bloque
+            if (typeof listenersTracker !== 'undefined') return;
+
+            const sidebarCountEl = document.getElementById('sidebarListenerCount');
+            const totalEl = document.getElementById('totalListeners');
+            const listEl = document.getElementById('listenersList');
+            const lastUpdateEl = document.getElementById('lastUpdate');
+
+            if (!sidebarCountEl && !totalEl) return;
+
+            try {
+                const res = await fetch(`${NOWPLAYING_URL}?t=${Date.now()}`, {
+                    cache: 'no-store',
+                    headers: { 'Accept': 'application/json' },
+                    signal: AbortSignal.timeout(8000)
+                });
+                if (!res.ok) return;
+
+                const data = await res.json();
+                const l = data.listeners || {};
+                const current = parseInt(l.current ?? l.total) || 0;
+                const unique = parseInt(l.unique ?? current) || 0;
+                const defaultMount = Array.isArray(data.station?.mounts)
+                    ? (data.station.mounts.find(m => m.is_default) || data.station.mounts[0])
+                    : null;
+                const bitrate = defaultMount?.bitrate || 192;
+                const isLive = Boolean(data.live && data.live.is_live);
+
+                if (sidebarCountEl) sidebarCountEl.innerText = current;
+                if (totalEl) totalEl.innerHTML = `<i class="fa fa-headphones"></i> ${current}`;
+                if (lastUpdateEl) {
+                    const timeStr = new Date().toLocaleTimeString('es-VE', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit'
+                    });
+                    lastUpdateEl.innerHTML = `<i class="fa fa-clock"></i> Actualizado: ${timeStr}`;
+                }
+                if (listEl) {
+                    listEl.innerHTML = `
+                        <div class="listeners-stats-container">
+                            <div class="listener-stat-card main-stat">
+                                <div class="stat-icon"><i class="fa fa-headphones"></i></div>
+                                <div class="stat-content">
+                                    <div class="stat-label">Oyentes Actuales</div>
+                                    <div class="stat-value">${current}</div>
+                                </div>
+                            </div>
+                            <div class="listener-stats-grid">
+                                <div class="listener-stat-card">
+                                    <div class="stat-icon small"><i class="fa fa-users"></i></div>
+                                    <div class="stat-content">
+                                        <div class="stat-label">Únicos</div>
+                                        <div class="stat-value">${unique}</div>
+                                    </div>
+                                </div>
+                                <div class="listener-stat-card">
+                                    <div class="stat-icon small"><i class="fa fa-music"></i></div>
+                                    <div class="stat-content">
+                                        <div class="stat-label">Calidad</div>
+                                        <div class="stat-value">${bitrate} kbps</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }
+            } catch (_e) {
+                // Silencioso para no interferir con la navegación
+            }
+        }
+
+        setTimeout(updateSidebarListeners, 1000);
+        setInterval(updateSidebarListeners, 20000);
     }
 
     // Registrar inicio del sidebar en el ciclo de carga del DOM

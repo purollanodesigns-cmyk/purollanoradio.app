@@ -5,8 +5,8 @@
 
 // Configuración del sistema
 const LISTENERS_CONFIG = {
-    // Endpoint principal que funciona
-    statsUrl: 'https://radio.mipanel.stream:6816/stats?json=1',
+    // Endpoint principal AzuraCast (CORS habilitado)
+    statsUrl: 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260',
     // Intervalo de actualización
     updateInterval: 20000, // 20 segundos
     // Habilitar Firebase
@@ -77,26 +77,19 @@ class ListenersTracker {
 
         try {
             const cacheBuster = Date.now();
-            const apiUrl = `${LISTENERS_CONFIG.statsUrl}&t=${cacheBuster}`;
-            const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(apiUrl)}`;
+            const apiUrl = `${LISTENERS_CONFIG.statsUrl}?t=${cacheBuster}`;
 
-            console.log('📡 Obteniendo oyentes desde:', apiUrl);
-
-            const response = await fetch(proxyUrl, {
+            const response = await fetch(apiUrl, {
                 cache: 'no-store',
+                headers: { 'Accept': 'application/json' },
                 signal: AbortSignal.timeout(10000)
             });
 
             if (!response.ok) {
-                throw new Error('Proxy no disponible');
+                throw new Error(`API de oyentes respondió ${response.status}`);
             }
 
-            const proxyData = await response.json();
-            const data = typeof proxyData.contents === 'string'
-                ? JSON.parse(proxyData.contents)
-                : proxyData.contents;
-
-            console.log('📊 Datos de oyentes recibidos:', data);
+            const data = await response.json();
 
             listenersState.lastUpdate = Date.now();
             listenersState.isLoading = false;
@@ -115,27 +108,60 @@ class ListenersTracker {
     processData(data) {
         if (!data) return null;
 
-        // Extraer datos principales
-        const currentListeners = parseInt(data.currentlisteners) || 0;
-        const peakListeners = parseInt(data.peaklisteners) || 0;
-        const uniqueListeners = parseInt(data.uniquelisteners) || 0;
-        const streamHits = parseInt(data.streamhits) || 0;
-        const avgTime = parseInt(data.averagetime) || 0;
+        // Extraer datos principales de AzuraCast (con fallback a Shoutcast)
+        const listenersObj = data.listeners || {};
+        const currentListeners = parseInt(listenersObj.current ?? listenersObj.total ?? data.currentlisteners) || 0;
+        const uniqueListeners = parseInt(listenersObj.unique ?? data.uniquelisteners ?? currentListeners) || 0;
+
+        // Persistir pico del día en localStorage (AzuraCast no expone peaklisteners)
+        const todayKey = 'plr_peak_listeners_' + new Date().toISOString().slice(0, 10);
+        let storedPeak = 0;
+        try {
+            storedPeak = parseInt(localStorage.getItem(todayKey)) || 0;
+        } catch (_e) {}
+        const peakListeners = Math.max(
+            parseInt(data.peaklisteners) || 0,
+            currentListeners,
+            listenersState.peakListeners || 0,
+            storedPeak
+        );
+        try {
+            localStorage.setItem(todayKey, String(peakListeners));
+        } catch (_e) {}
+
+        const defaultMount = Array.isArray(data.station?.mounts)
+            ? (data.station.mounts.find(m => m.is_default) || data.station.mounts[0])
+            : null;
+        const bitrate = defaultMount?.bitrate || 192;
+        const format = (defaultMount?.format || 'mp3').toUpperCase();
+        const isLive = Boolean(data.live && data.live.is_live);
+        const streamerName = (data.live && data.live.streamer_name) || '';
 
         // Actualizar estado
         listenersState.totalListeners = currentListeners;
         listenersState.peakListeners = peakListeners;
         listenersState.uniqueListeners = uniqueListeners;
-        listenersState.streamHits = streamHits;
 
         // Actualizar datos actuales
         this.currentData = {
             total: currentListeners,
             peak: peakListeners,
             unique: uniqueListeners,
-            hits: streamHits,
-            avgTime: avgTime
+            bitrate: bitrate,
+            format: format,
+            isLive: isLive,
+            streamerName: streamerName
         };
+
+        // Sincronizar badges globales de oyentes si existen
+        const sidebarCountEl = document.getElementById('sidebarListenerCount');
+        if (sidebarCountEl) {
+            sidebarCountEl.innerText = currentListeners;
+        }
+        const mainCountEl = document.getElementById('listenerCount');
+        if (mainCountEl) {
+            mainCountEl.innerText = currentListeners;
+        }
 
         // Agregar al histórico para tendencias
         this.addToHistory(currentListeners);
@@ -317,21 +343,21 @@ class ListenersTracker {
 
                     <div class="listener-stat-card">
                         <div class="stat-icon small">
-                            <i class="fa fa-clock"></i>
+                            <i class="fa fa-music"></i>
                         </div>
                         <div class="stat-content">
-                            <div class="stat-label">Tiempo Promedio</div>
-                            <div class="stat-value">${this.formatTime(data.avgTime || 0)}</div>
+                            <div class="stat-label">Calidad</div>
+                            <div class="stat-value">${data.bitrate || 192} kbps</div>
                         </div>
                     </div>
 
                     <div class="listener-stat-card">
                         <div class="stat-icon small">
-                            <i class="fa fa-play"></i>
+                            <i class="fa fa-broadcast-tower"></i>
                         </div>
                         <div class="stat-content">
-                            <div class="stat-label">Total Reproducciones</div>
-                            <div class="stat-value">${this.formatNumber(data.hits)}</div>
+                            <div class="stat-label">Transmisión</div>
+                            <div class="stat-value">${data.isLive ? 'Locutor' : 'AutoDJ 24/7'}</div>
                         </div>
                     </div>
                 </div>

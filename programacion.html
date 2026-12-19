@@ -637,9 +637,11 @@
     </div>
 
     <!-- Elemento de Audio -->
-    <audio id="playerAudio" preload="none">
-        <source src="https://radio.mipanel.stream:6816/stream" type="audio/mpeg">
+    <audio id="playerAudio" preload="none" crossorigin="anonymous">
+        <source src="https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3" type="audio/mpeg">
     </audio>
+
+    <script src="metadata-engine.js?v=1"></script>
 
     <script>
         const playerAudio = document.getElementById('playerAudio');
@@ -671,7 +673,7 @@
                     metadataInterval = null;
                 }
             } else {
-                playerAudio.src = 'https://radio.mipanel.stream:6816/stream?t=' + Date.now();
+                playerAudio.src = 'https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3?t=' + Date.now();
                 playerAudio.play().then(() => {
                     playerIcon.className = 'fa fa-pause';
                     playerToggle.classList.add('playing');
@@ -696,72 +698,25 @@
         // Actualizar metadata del player
         async function updatePlayerMetadata() {
             try {
-                const cacheBuster = Date.now();
-
-                // Método 1: Intentar conexión directa HTTPS
-                try {
-                    const apiUrl = 'https://radio.mipanel.stream:6816/stats?json=1&_t=' + cacheBuster;
-                    const response = await fetch(apiUrl, {
-                        method: 'GET',
-                        cache: 'no-cache',
-                        headers: {
-                            'Accept': 'application/json',
-                            'Content-Type': 'application/json'
-                        }
-                    });
-
-                    if (response.ok) {
-                        const data = await response.json();
-                        processMetadata(data);
-                        return;
-                    }
-                } catch (httpsError) {
-                    console.log('HTTPS falló, intentando HTTP:', httpsError);
+                if (window.PuroLlanoMetadata) {
+                    const meta = await window.PuroLlanoMetadata.fetchNowPlaying();
+                    playerSongTitle.innerText = meta.title || 'Puro Llano Radio';
+                    playerArtistName.innerText = meta.artist || 'En Vivo';
+                    return;
                 }
 
-                // Método 2: Intentar con HTTP (si HTTPS falla por mixed content)
-                try {
-                    const apiUrl = 'http://radio.mipanel.stream:6816/stats?json=1&_t=' + cacheBuster;
-                    const response = await fetch(apiUrl, {
-                        method: 'GET',
-                        cache: 'no-cache',
-                        headers: {
-                            'Accept': 'application/json'
-                        },
-                        mode: 'mixed-content'
-                    });
-
-                    if (response.ok) {
-                        const data = await response.json();
-                        processMetadata(data);
-                        return;
-                    }
-                } catch (httpError) {
-                    console.log('HTTP falló:', httpError);
+                const apiUrl = 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260?_t=' + Date.now();
+                const response = await fetch(apiUrl, { cache: 'no-store', headers: { 'Accept': 'application/json' } });
+                if (response.ok) {
+                    const data = await response.json();
+                    const song = data?.now_playing?.song;
+                    playerSongTitle.innerText = song?.title || 'Señal en Vivo';
+                    playerArtistName.innerText = song?.artist || 'Puro Llano Radio';
+                    return;
                 }
 
-                // Método 3: Usar proxy CORS como fallback
-                try {
-                    const apiUrl = 'https://radio.mipanel.stream:6816/stats?json=1';
-                    const proxyUrl = 'https://api.allorigins.win/raw?url=' + encodeURIComponent(apiUrl) + '&_t=' + cacheBuster;
-                    const response = await fetch(proxyUrl, {
-                        cache: 'no-store'
-                    });
-
-                    if (response.ok) {
-                        const text = await response.text();
-                        const data = JSON.parse(text);
-                        processMetadata(data);
-                        return;
-                    }
-                } catch (proxyError) {
-                    console.log('Proxy falló:', proxyError);
-                }
-
-                // Si todo falla, mostrar estado por defecto
                 playerSongTitle.innerText = 'Puro Llano Radio';
                 playerArtistName.innerText = 'En Vivo - Señal Online';
-
             } catch (e) {
                 console.error('Error general en metadata:', e);
                 playerSongTitle.innerText = 'Puro Llano Radio';

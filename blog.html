@@ -1114,7 +1114,7 @@
 
     <!-- Elemento de Audio -->
     <audio id="playerAudio" preload="auto" crossorigin="anonymous">
-        <source src="https://radio.mipanel.stream:6816/stream" type="audio/mpeg">
+        <source src="https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3" type="audio/mpeg">
     </audio>
 
     <!-- Scripts -->
@@ -1131,7 +1131,7 @@
         window.addEventListener('load', function () {
             setTimeout(function () {
                 // Intentar autoplay pero sin mostrar error si el navegador lo bloquea
-                playerAudio.src = 'https://radio.mipanel.stream:6816/stream?t=' + Date.now();
+                playerAudio.src = 'https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3?t=' + Date.now();
                 playerAudio.play().then(() => {
                     playerIcon.className = 'fa fa-pause';
                     playerArtistName.innerText = 'En Vivo';
@@ -1153,7 +1153,7 @@
                 playerArtistName.innerText = 'Pausado';
                 isPlaying = false;
             } else {
-                playerAudio.src = 'https://radio.mipanel.stream:6816/stream?t=' + Date.now();
+                playerAudio.src = 'https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3?t=' + Date.now();
                 playerAudio.play().then(() => {
                     playerIcon.className = 'fa fa-pause';
                     playerArtistName.innerText = 'En Vivo';

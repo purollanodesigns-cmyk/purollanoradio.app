@@ -57,6 +57,12 @@ export default {
     if (url.pathname === '/sync-history') {
       return handleSyncHistory(request, env);
     }
+    if (url.pathname === '/metadata-lookup') {
+      return handleMetadataLookup(request, env);
+    }
+    if (url.pathname === '/recognize-audio') {
+      return handleRecognizeAudio(request, env);
+    }
     if (url.pathname === '/admin-auth') {
       return handleAdminAuth(request, env, 'check');
     }
@@ -387,28 +393,252 @@ async function handleSyncHistory(request, env) {
   }
 }
 
+const STREAM_MP3_URL = 'https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3';
+const AZURACAST_NOWPLAYING_URL = 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260';
+
+async function lookupArtworkMultiSource(title, artist) {
+  const query = artist && artist !== 'Artista desconocido' ? `${artist} ${title}` : title;
+  const encodedQuery = encodeURIComponent(query);
+
+  const [deezerRes, itunesRes, mbRes, audioDbRes] = await Promise.allSettled([
+    fetch(`https://api.deezer.com/search?q=${encodedQuery}&limit=3`, {
+      signal: AbortSignal.timeout(4500)
+    }).then(r => r.ok ? r.json() : null),
+    fetch(`https://itunes.apple.com/search?term=${encodedQuery}&media=music&limit=3`, {
+      signal: AbortSignal.timeout(4500)
+    }).then(r => r.ok ? r.json() : null),
+    fetch(`https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(`recording:"${title}"${artist && artist !== 'Artista desconocido' ? ` AND artist:"${artist}"` : ''}`)}&fmt=json&limit=3`, {
+      headers: { 'User-Agent': 'PuroLlanoRadio/2.0 (https://purollanoradio.com)' },
+      signal: AbortSignal.timeout(4500)
+    }).then(r => r.ok ? r.json() : null),
+    artist && artist !== 'Artista desconocido'
+      ? fetch(`https://www.theaudiodb.com/api/v1/json/2/searchtrack.php?s=${encodeURIComponent(artist)}&t=${encodeURIComponent(title)}`, {
+          signal: AbortSignal.timeout(4500)
+        }).then(r => r.ok ? r.json() : null)
+      : Promise.resolve(null)
+  ]);
+
+  // 1. Deezer (carátula hasta 1000x1000)
+  if (deezerRes.status === 'fulfilled' && deezerRes.value?.data?.length) {
+    const track = deezerRes.value.data[0];
+    const art = track.album?.cover_xl || track.album?.cover_big || track.album?.cover_medium;
+    if (art) {
+      return {
+        ok: true,
+        source: 'deezer',
+        title: track.title || title,
+        artist: track.artist?.name || artist,
+        album: track.album?.title || '',
+        artwork: art,
+        externalUrl: track.link || null
+      };
+    }
+  }
+
+  // 2. iTunes / Apple Music (carátula 600x600)
+  if (itunesRes.status === 'fulfilled' && itunesRes.value?.results?.length) {
+    const track = itunesRes.value.results[0];
+    const art = track.artworkUrl100 ? track.artworkUrl100.replace('100x100bb', '600x600bb') : null;
+    if (art) {
+      return {
+        ok: true,
+        source: 'itunes',
+        title: track.trackName || title,
+        artist: track.artistName || artist,
+        album: track.collectionName || '',
+        artwork: art,
+        externalUrl: track.trackViewUrl || null
+      };
+    }
+  }
+
+  // 3. TheAudioDB
+  if (audioDbRes.status === 'fulfilled' && audioDbRes.value?.track?.length) {
+    const track = audioDbRes.value.track[0];
+    const art = track.strTrackThumb || null;
+    if (art) {
+      return {
+        ok: true,
+        source: 'theaudiodb',
+        title: track.strTrack || title,
+        artist: track.strArtist || artist,
+        album: track.strAlbum || '',
+        artwork: art,
+        externalUrl: null
+      };
+    }
+  }
+
+  // 4. MusicBrainz + Cover Art Archive
+  if (mbRes.status === 'fulfilled' && mbRes.value?.recordings?.length) {
+    for (const rec of mbRes.value.recordings) {
+      const releaseId = rec.releases?.[0]?.id;
+      if (releaseId) {
+        try {
+          const caaRes = await fetch(`https://coverartarchive.org/release/${releaseId}/front-500`, {
+            method: 'HEAD',
+            signal: AbortSignal.timeout(3500)
+          });
+          if (caaRes.ok) {
+            return {
+              ok: true,
+              source: 'musicbrainz',
+              title: rec.title || title,
+              artist: rec['artist-credit']?.[0]?.name || artist,
+              album: rec.releases?.[0]?.title || '',
+              artwork: caaRes.url || `https://coverartarchive.org/release/${releaseId}/front-500`,
+              externalUrl: null
+            };
+          }
+        } catch (_e) {
+          // Continuar con el siguiente release
+        }
+      }
+    }
+  }
+
+  return { ok: false, source: 'none', title, artist, album: '', artwork: null };
+}
+
+async function handleMetadataLookup(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  const allowed = getAllowedOrigins(env);
+  const corsHeaders = origin && allowed.has(origin)
+    ? {
+        'Access-Control-Allow-Origin': origin,
+        'Vary': 'Origin',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type'
+      }
+    : {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type'
+      };
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+  if (request.method !== 'GET') {
+    return json({ error: 'Método no permitido' }, 405, corsHeaders);
+  }
+
+  const url = new URL(request.url);
+  const title = (url.searchParams.get('title') || '').trim();
+  const artist = (url.searchParams.get('artist') || '').trim();
+
+  if (!title) {
+    return json({ ok: false, error: 'Falta parámetro title' }, 400, corsHeaders);
+  }
+
+  try {
+    const result = await lookupArtworkMultiSource(title, artist);
+    return json(result, 200, {
+      ...corsHeaders,
+      'Cache-Control': result.ok ? 'public, max-age=86400' : 'public, max-age=300'
+    });
+  } catch (error) {
+    return json({ ok: false, error: error.message || 'Error en búsqueda multi-fuente' }, 500, corsHeaders);
+  }
+}
+
+async function handleRecognizeAudio(request, env) {
+  const corsHeaders = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type'
+  };
+
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+  if (request.method !== 'GET') {
+    return json({ error: 'Método no permitido' }, 405, corsHeaders);
+  }
+
+  if (!env.AUDD_API_TOKEN) {
+    return json({ ok: false, configured: false, message: 'Reconocimiento acústico (AUDD_API_TOKEN) no configurado' }, 200, corsHeaders);
+  }
+
+  try {
+    const formData = new FormData();
+    formData.append('api_token', env.AUDD_API_TOKEN);
+    formData.append('url', STREAM_MP3_URL);
+    formData.append('return', 'apple_music,spotify,deezer');
+
+    const res = await fetch('https://api.audd.io/', {
+      method: 'POST',
+      body: formData,
+      signal: AbortSignal.timeout(9000)
+    });
+
+    if (!res.ok) {
+      return json({ ok: false, error: `AudD respondió ${res.status}` }, 502, corsHeaders);
+    }
+
+    const data = await res.json();
+    if (data.status !== 'success' || !data.result) {
+      return json({ ok: false, configured: true, matched: false }, 200, corsHeaders);
+    }
+
+    const r = data.result;
+    const artwork =
+      r.spotify?.album?.images?.[0]?.url ||
+      r.apple_music?.artwork?.url?.replace('{w}', '600').replace('{h}', '600') ||
+      r.deezer?.album?.cover_xl ||
+      null;
+
+    return json({
+      ok: true,
+      configured: true,
+      matched: true,
+      source: 'audd-shazam',
+      title: r.title || '',
+      artist: r.artist || '',
+      album: r.album || '',
+      artwork
+    }, 200, { ...corsHeaders, 'Cache-Control': 'public, max-age=30' });
+  } catch (error) {
+    return json({ ok: false, error: error.message || 'Error en reconocimiento acústico' }, 500, corsHeaders);
+  }
+}
+
 async function syncRadioHistory(env) {
-  const statsUrl = 'https://radio.mipanel.stream:6816/stats?json=1';
-  const response = await fetch(statsUrl, {
-    headers: { 'User-Agent': 'PuroLlanoRadio-CloudflareWorker/1.0' },
+  const response = await fetch(`${AZURACAST_NOWPLAYING_URL}?_t=${Date.now()}`, {
+    headers: { 'User-Agent': 'PuroLlanoRadio-CloudflareWorker/2.0', 'Accept': 'application/json' },
     signal: AbortSignal.timeout(8000)
   });
 
   if (!response.ok) {
-    throw new Error(`Streaming stats respondió con error ${response.status}`);
+    throw new Error(`Streaming AzuraCast respondió con error ${response.status}`);
   }
 
-  const stats = await response.json();
-  const songTitle = (stats && (stats.songtitle || stats.title)) || '';
-
-  if (!songTitle.trim()) {
+  const data = await response.json();
+  const song = data?.now_playing?.song;
+  if (!song) {
     return { ok: true, updated: false, message: 'Sin canción activa reportada en el streaming' };
   }
 
-  let [artist, title] = songTitle.split(' - ').map(s => s ? s.trim() : '');
+  let artist = (song.artist || '').trim();
+  let title = (song.title || '').trim();
+  const rawText = (song.text || '').trim();
+
+  if ((!artist || !title) && rawText.includes(' - ')) {
+    const parts = rawText.split(' - ').map(s => s ? s.trim() : '');
+    artist = artist || parts[0];
+    title = title || parts.slice(1).join(' - ');
+  }
+
   if (!title) {
-    title = artist;
+    title = artist || rawText;
     artist = 'Artista desconocido';
+  }
+  if (!artist) {
+    artist = 'Artista desconocido';
+  }
+
+  if (!title.trim()) {
+    return { ok: true, updated: false, message: 'Sin canción activa reportada en el streaming' };
   }
 
   validateEnv(env);
@@ -431,11 +661,20 @@ async function syncRadioHistory(env) {
     return { ok: true, updated: false, currentSong: lastCurrent, songs: existingSongs };
   }
 
+  let artwork = song.art && !String(song.art).includes('generic_song') ? song.art : null;
+  if (!artwork && title) {
+    const lookup = await lookupArtworkMultiSource(title, artist).catch(() => null);
+    if (lookup && lookup.artwork) {
+      artwork = lookup.artwork;
+    }
+  }
+
   const now = Date.now();
   const newSong = {
     id: `song-${now}`,
     title,
     artist,
+    artwork: artwork || null,
     startTime: now,
     youtubeLink: `https://www.youtube.com/results?search_query=${encodeURIComponent(artist + ' ' + title + ' oficial')}`,
     source: 'streaming-worker',

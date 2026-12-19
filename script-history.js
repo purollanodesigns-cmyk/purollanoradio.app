@@ -5,10 +5,8 @@
 
 // Configuración del historial
 const HISTORY_CONFIG = {
-    // Stats directo del streaming (endpoint principal)
-    statsUrl: 'https://radio.mipanel.stream:6816/stats?json=1',
-    // Puerto del streaming
-    port: '6816',
+    // Stats directo del streaming AzuraCast (CORS habilitado)
+    statsUrl: 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260',
     // Intervalo de actualización (milisegundos)
     updateInterval: 30000, // 30 segundos
     // Máximo de canciones a mostrar
@@ -101,35 +99,23 @@ class StreamingHistory {
         }
     }
 
-    // Obtener stats directo
+    // Obtener stats directo desde AzuraCast
     async fetchStats() {
         const cacheBuster = Date.now();
-        // Usar proxy CORS para evitar bloqueos
-        const apiUrl = `https://radio.mipanel.stream:6816/stats?json=1&t=${cacheBuster}`;
-        const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(apiUrl)}`;
-
-        console.log('📡 Obteniendo stats desde:', apiUrl);
+        const apiUrl = `${HISTORY_CONFIG.statsUrl}?t=${cacheBuster}`;
 
         try {
-            const response = await fetch(proxyUrl, {
+            const response = await fetch(apiUrl, {
                 cache: 'no-store',
+                headers: { 'Accept': 'application/json' },
                 signal: AbortSignal.timeout(10000)
             });
 
             if (!response.ok) {
-                console.error('❌ Proxy respondió con error:', response.status);
-                throw new Error('Proxy no disponible');
+                throw new Error(`API respondió con error: ${response.status}`);
             }
 
-            const proxyData = await response.json();
-
-            // Parsear el contenido del proxy
-            const data = typeof proxyData.contents === 'string'
-                ? JSON.parse(proxyData.contents)
-                : proxyData.contents;
-
-            console.log('📊 Datos recibidos:', data);
-
+            const data = await response.json();
             return this.processStatsData(data);
         } catch (error) {
             console.error('❌ Error al fetchear stats:', error);
@@ -137,26 +123,33 @@ class StreamingHistory {
         }
     }
 
-    // Procesar datos de stats (endpoint único)
+    // Procesar datos de AzuraCast NowPlaying
     processStatsData(currentData) {
-        console.log('🔄 Procesando datos de stats:', currentData);
-
         if (!currentData) {
-            console.warn('⚠️ currentData es vacío');
             return [];
         }
 
-        const songTitle = currentData.songtitle || currentData.title || '';
-        if (!songTitle) {
-            console.warn('⚠️ No hay songtitle en los datos');
-            return [];
+        const song = currentData.now_playing?.song;
+        let artist = song?.artist ? song.artist.trim() : '';
+        let title = song?.title ? song.title.trim() : '';
+        const fallbackText = song?.text || currentData.songtitle || currentData.title || '';
+
+        if ((!artist || !title) && fallbackText.includes(' - ')) {
+            const parts = fallbackText.split(' - ').map(s => s?.trim());
+            artist = artist || parts[0];
+            title = title || parts.slice(1).join(' - ');
         }
 
-        // Separar artista y canción
-        let [artist, title] = songTitle.split(' - ').map(s => s?.trim());
         if (!title) {
-            title = artist;
+            title = artist || fallbackText;
             artist = 'Artista desconocido';
+        }
+        if (!artist) {
+            artist = 'Artista desconocido';
+        }
+
+        if (!title) {
+            return [];
         }
 
         console.log('🎵 Canción procesada:', title, '|', artist);

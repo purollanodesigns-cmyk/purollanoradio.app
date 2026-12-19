@@ -54,7 +54,7 @@ npm run dev
 ✅ **SOLUCIONADO**: Problema de contenido mixto HTTP/HTTPS corregido en:
 - `programacion.html`: Atributo `crossorigin="anonymous"` agregado al elemento audio
 - `top5.html`: Actualizado a Firebase simplificado y manejo de errores
-- Todas las URLs de streaming ya usan HTTPS (`https://radio.mipanel.stream:6816/stream`)
+- Todas las URLs de streaming ya usan HTTPS (`https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3`)
 
 **Últimas Correcciones:**
 - ✅ `firebase-simple.js`: Versión simplificada de Firebase con manejo de errores
@@ -63,6 +63,7 @@ npm run dev
 - ✅ Firebase mantiene configuración pública para Cloudflare
 
 **Radio Stream URLs:**
-- Main stream: `https://radio.mipanel.stream:6816/stream`
+- Main stream: `https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3`
+- NowPlaying API: `https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260`
 - Todas las URLs usan HTTPS para evitar problemas de contenido mixto
 - Elementos `<audio>` ahora incluyen `crossorigin="anonymous"`

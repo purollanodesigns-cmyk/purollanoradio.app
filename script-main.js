@@ -11,7 +11,7 @@ const progressCursor = document.getElementById('progressCursor');
 const currentTimeEl = document.getElementById('currentTime');
 const volumeSlider = document.getElementById('volume-slider');
 const volDownIcon = document.getElementById('vol-down-icon');
-const streamUrl = "https://radio.mipanel.stream:6816/stream";
+const streamUrl = "https://cloudstream2038.conectarhosting.com/listen/puro_llano_radio13260/radio.mp3";
 
 let audioCtx, analyser, source;
 let lastVolume = 0.8;
@@ -258,16 +258,16 @@ async function fetchRadioStats() {
     const listenerElement = document.getElementById('listenerCount');
 
     try {
-        // Método principal: API directa de CyboRadio
+        // Método principal: API directa de AzuraCast (CORS habilitado)
         const cacheBuster = Date.now();
-        const apiUrl = 'https://radio.mipanel.stream/api/nowplaying/puro_llano_radio';
+        const apiUrl = 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260';
 
         const res = await fetch(apiUrl + '?t=' + cacheBuster, {
             cache: 'no-store',
             headers: {
                 'Accept': 'application/json'
             },
-            timeout: 5000
+            signal: AbortSignal.timeout(5000)
         });
 
         if (!res.ok) throw new Error('API no disponible');
@@ -292,42 +292,17 @@ async function fetchRadioStats() {
                 listenerElement.classList.add('pulse');
             }
         }
+        const sidebarListenerEl = document.getElementById('sidebarListenerCount');
+        if (sidebarListenerEl && listeners >= 0) {
+            sidebarListenerEl.innerText = listeners;
+        }
     } catch (error) {
         console.error("Error al cargar estadísticas:", error);
-        // Método alternativo: Leer del iframe visible
-        try {
-            const iframe = document.querySelector('.widget-oyentes iframe');
-            if (iframe) {
-                const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-                if (iframeDoc) {
-                    const text = iframeDoc.body.innerText || iframeDoc.body.textContent;
-                    const numMatch = text.match(/(\d+)/);
-                    if (numMatch && listenerElement) {
-                        const listeners = parseInt(numMatch[1]);
-                        if (listeners > 0) {
-                            listenerElement.innerText = listeners;
-                            listenerElement.classList.remove('pulse');
-                            void listenerElement.offsetWidth;
-                            listenerElement.classList.add('pulse');
-                            return;
-                        }
-                    }
-                }
-            }
-        } catch (e) {
-            console.error("Error leyendo iframe:", e);
-        }
-
         if (listenerElement) {
             listenerElement.innerText = '0';
         }
     }
 }
-
-// Escuchar cuando el iframe del widget cargue
-window.addEventListener('load', function () {
-    setTimeout(fetchRadioStats, 2000);
-});
 
 setInterval(fetchRadioStats, 15000);
 fetchRadioStats();
@@ -728,34 +703,56 @@ async function updateMetadata() {
 
     const titleEl = document.getElementById('song-title');
     const artistEl = document.getElementById('artist-name');
+    const vinylImg = document.getElementById('vinylLabelImg');
+    const vinylLabel = document.getElementById('vinylLabel');
     const logoRadio = "./PUROLLANORADIO-COM-ICONO.png";
 
     try {
-        const cacheBuster = Date.now();
-        const apiUrl = 'https://radio.mipanel.stream:6816/stats?json=1';
-        const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(apiUrl)}&t=${cacheBuster}`;
+        let son = "PURO LLANO RADIO";
+        let art = "Música Llanera en Vivo";
+        let artworkUrl = null;
+        let albumName = "Puro Llano Radio";
 
-        const res = await fetch(proxyUrl, { cache: 'no-store' });
-        if (!res.ok) throw new Error("Error en respuesta de red");
+        if (window.PuroLlanoMetadata) {
+            const meta = await window.PuroLlanoMetadata.fetchNowPlaying();
+            son = meta.title || son;
+            art = meta.artist || art;
+            albumName = meta.album || albumName;
+            artworkUrl = meta.hasCustomArtwork ? meta.artwork : null;
 
-        const json = await res.json();
-        const data = JSON.parse(json.contents);
+            // Actualizar contador de oyentes en vivo si está en pantalla
+            const listenerElement = document.getElementById('listenerCount');
+            if (listenerElement && meta.listeners) {
+                const listeners = meta.listeners.unique ?? meta.listeners.total ?? 0;
+                const currentCount = parseInt(listenerElement.innerText) || 0;
+                if (listeners !== currentCount) {
+                    listenerElement.innerText = listeners;
+                }
+            }
+        } else {
+            const apiUrl = 'https://cloudstream2038.conectarhosting.com/api/nowplaying/puro_llano_radio13260';
+            const res = await fetch(`${apiUrl}?t=${Date.now()}`, { cache: 'no-store' });
+            if (!res.ok) throw new Error("Error en respuesta de red");
+            const data = await res.json();
+            const song = data?.now_playing?.song || {};
+            son = song.title || son;
+            art = song.artist || art;
+            artworkUrl = song.art || null;
+        }
 
-        let [art, son] = (data.songtitle || "PURO LLANO - RADIO").split(' - ').map(s => s?.trim());
-        if (!son) { son = art; art = "PURO LLANO RADIO"; }
-
-        // Actualizar directamente sin transición de frases
+        // Actualizar UI
         artistEl.innerText = art;
         titleEl.innerText = son;
 
-        // Mostrar toast "Ahora Suena"
-        showAhoraSuenoToast(son, art);
-
-        // Buscar y mostrar carátula del tema en el vinilo
         const currentSongKey = `${art} - ${son}`;
-        if (currentSongKey !== lastFetchedSong) {
+        const songChanged = currentSongKey !== lastFetchedSong;
+        if (songChanged) {
             lastFetchedSong = currentSongKey;
-            fetchAlbumArt(son, art);
+            showAhoraSuenoToast(son, art);
+
+            if (vinylImg && vinylLabel) {
+                applyAlbumArt(vinylImg, vinylLabel, artworkUrl);
+            }
         }
 
         // Agregar al historial
@@ -770,24 +767,27 @@ async function updateMetadata() {
             titleEl.classList.add('marquee-active');
         }
 
-        // Actualizar MediaSession (Pantalla de bloqueo)
+        // Actualizar MediaSession (Pantalla de bloqueo con carátula real)
         if ('mediaSession' in navigator) {
+            const mediaArt = artworkUrl || logoRadio;
             navigator.mediaSession.metadata = new MediaMetadata({
                 title: son,
                 artist: art,
-                album: 'Puro Llano Radio',
-                artwork: [{ src: logoRadio, sizes: '512x512', type: 'image/png' }]
+                album: albumName,
+                artwork: [
+                    { src: mediaArt, sizes: '512x512', type: 'image/png' },
+                    { src: mediaArt, sizes: '256x256', type: 'image/png' }
+                ]
             });
         }
 
         // Marquesina en la pestaña del navegador (scroll de derecha a izquierda)
-        startTabMarquee(`🎵 ${son} - Puro Llano Radio`);
+        startTabMarquee(`🎵 ${son} - ${art} | Puro Llano Radio`);
 
     } catch (e) {
         console.error("❌ Error en metadata:", e);
     } finally {
         isUpdating = false;
-        // INTERVALO: 15 segundos para evitar bloqueos de proxy
         setTimeout(updateMetadata, 15000);
     }
 }
